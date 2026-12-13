@@ -59,38 +59,16 @@ def get_repo(full_name):
 
 
 def get_recent_repos():
-    url = f"https://api.github.com/users/{USERNAME}/events"
-    resp = requests.get(url, headers=gh_headers, params={"per_page": 100})
+    # The user Events API silently drops many pushes (especially to private
+    # repos), so rank repos by pushed_at instead: it moves on every push to any
+    # branch, including a new repo's first push.
+    url = "https://api.github.com/user/repos"
+    params = {"sort": "pushed", "direction": "desc", "affiliation": "owner", "per_page": 20}
+    resp = requests.get(url, headers=gh_headers, params=params)
     resp.raise_for_status()
 
-    seen = {}
-    for event in resp.json():
-        etype = event["type"]
-        is_push = etype == "PushEvent"
-        is_create = (
-            etype == "CreateEvent"
-            # A brand-new repo's first push arrives only as a branch CreateEvent.
-            and event.get("payload", {}).get("ref_type") in ("repository", "branch")
-        )
-        if not (is_push or is_create):
-            continue
-        repo = event["repo"]
-        name = repo["name"]  # format: "owner/repo"
-        if name == f"{USERNAME}/{USERNAME}":
-            continue
-        # Events come newest-first, so the first time we see a repo is its most
-        # recent activity (either a push or the repo's creation).
-        if name not in seen:
-            seen[name] = event["created_at"]
-
-    repo_names = list(seen.keys())[:NUM_PROJECTS]
-
-    repos = []
-    for full_name in repo_names:
-        repo = get_repo(full_name)
-        if repo:
-            repos.append(repo)
-    return repos
+    repos = [r for r in resp.json() if r["full_name"] != f"{USERNAME}/{USERNAME}"]
+    return repos[:NUM_PROJECTS]
 
 
 def get_file_tree(full_name, default_branch):
